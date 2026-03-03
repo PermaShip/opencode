@@ -88,3 +88,23 @@ describe("Session.list", () => {
     })
   })
 })
+
+describe('Session.listGlobal', () => {
+  test('returns sessions from multiple projects', async () => {
+    await Instance.provide({
+      directory: projectRoot,
+      fn: async () => {
+        const first = await Session.create({})
+        const otherDir = path.join(projectRoot, '..', '__listglobal_other')
+        const second = await Instance.provide({
+          directory: otherDir,
+          fn: async () => Session.create({}),
+        })
+        const sessions = [...Session.listGlobal({})]
+        const ids = sessions.map((s) => s.id)
+        expect(ids).toContain(first.id)
+        expect(ids).toContain(second.id)
+      },
+    })
+  })
+})
