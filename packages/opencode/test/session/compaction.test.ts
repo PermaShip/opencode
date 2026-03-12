@@ -263,7 +263,11 @@ describe("session.getUsage", () => {
   })
 
   test("extracts cached tokens to cache.read", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel({
+      context: 100_000,
+      output: 32_000,
+      cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
+    })
     const result = Session.getUsage({
       model,
       usage: {
@@ -279,7 +283,11 @@ describe("session.getUsage", () => {
   })
 
   test("handles anthropic cache write metadata", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel({
+      context: 100_000,
+      output: 32_000,
+      cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
+    })
     const result = Session.getUsage({
       model,
       usage: {
@@ -298,7 +306,11 @@ describe("session.getUsage", () => {
   })
 
   test("does not subtract cached tokens for anthropic provider", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel({
+      context: 100_000,
+      output: 32_000,
+      cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
+    })
     const result = Session.getUsage({
       model,
       usage: {
@@ -372,10 +384,63 @@ describe("session.getUsage", () => {
     expect(result.cost).toBe(3 + 1.5)
   })
 
+  test("charges all tokens at input rate when model has no cache pricing (spurious cache tokens)", () => {
+    // Together.AI (and vLLM-based providers) report cached_tokens even for models
+    // that have no cache pricing. Without this guard, those tokens would be subtracted
+    // from the billable input count and charged at $0, causing cost underestimation.
+    const model = createModel({
+      context: 100_000,
+      output: 32_000,
+      cost: { input: 3, output: 15, cache: { read: 0, write: 0 } },
+      npm: "@ai-sdk/openai-compatible",
+    })
+    const result = Session.getUsage({
+      model,
+      usage: {
+        inputTokens: 1000,
+        outputTokens: 0,
+        totalTokens: 1000,
+        cachedInputTokens: 500,
+      },
+    })
+
+    expect(result.tokens.input).toBe(1000)
+    expect(result.tokens.cache.read).toBe(0)
+    expect(result.tokens.cache.write).toBe(0)
+    expect(result.cost).toBe((1000 * 3) / 1_000_000)
+  })
+
+  test("preserves cache tokens when model has cache pricing", () => {
+    const model = createModel({
+      context: 100_000,
+      output: 32_000,
+      cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
+      npm: "@ai-sdk/openai-compatible",
+    })
+    const result = Session.getUsage({
+      model,
+      usage: {
+        inputTokens: 1000,
+        outputTokens: 0,
+        totalTokens: 1000,
+        cachedInputTokens: 500,
+      },
+    })
+
+    expect(result.tokens.input).toBe(500)
+    expect(result.tokens.cache.read).toBe(500)
+    expect(result.cost).toBe((500 * 3) / 1_000_000 + (500 * 0.3) / 1_000_000)
+  })
+
   test.each(["@ai-sdk/anthropic", "@ai-sdk/amazon-bedrock", "@ai-sdk/google-vertex/anthropic"])(
     "computes total from components for %s models",
     (npm) => {
-      const model = createModel({ context: 100_000, output: 32_000, npm })
+      const model = createModel({
+        context: 100_000,
+        output: 32_000,
+        npm,
+        cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
+      })
       const usage = {
         inputTokens: 1000,
         outputTokens: 500,

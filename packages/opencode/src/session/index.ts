@@ -797,13 +797,22 @@ export namespace Session {
           0) as number,
       )
 
+      // Some providers (e.g. Together.AI forwarding vLLM usage) report cached_tokens even for
+      // models that have no cache pricing. Treating those spurious tokens as cache reads would
+      // subtract them from the billable input count and charge them at $0, causing cost
+      // underestimation. Guard: if the model has no cache pricing, treat all tokens as input.
+      const supportsCaching =
+        (input.model.cost?.cache?.read ?? 0) > 0 || (input.model.cost?.cache?.write ?? 0) > 0
+      const cacheRead = supportsCaching ? cacheReadInputTokens : 0
+      const cacheWrite = supportsCaching ? cacheWriteInputTokens : 0
+
       // OpenRouter provides inputTokens as the total count of input tokens (including cached).
       // AFAIK other providers (OpenRouter/OpenAI/Gemini etc.) do it the same way e.g. vercel/ai#8794 (comment)
       // Anthropic does it differently though - inputTokens doesn't include cached tokens.
       // It looks like OpenCode's cost calculation assumes all providers return inputTokens the same way Anthropic does (I'm guessing getUsage logic was originally implemented with anthropic), so it's causing incorrect cost calculation for OpenRouter and others.
       const excludesCachedTokens = !!(input.metadata?.["anthropic"] || input.metadata?.["bedrock"])
       const adjustedInputTokens = safe(
-        excludesCachedTokens ? inputTokens : inputTokens - cacheReadInputTokens - cacheWriteInputTokens,
+        excludesCachedTokens ? inputTokens : inputTokens - cacheRead - cacheWrite,
       )
 
       const total = iife(() => {
@@ -814,7 +823,7 @@ export namespace Session {
           input.model.api.npm === "@ai-sdk/amazon-bedrock" ||
           input.model.api.npm === "@ai-sdk/google-vertex/anthropic"
         ) {
-          return adjustedInputTokens + outputTokens + cacheReadInputTokens + cacheWriteInputTokens
+          return adjustedInputTokens + outputTokens + cacheRead + cacheWrite
         }
         return input.usage.totalTokens
       })
@@ -825,8 +834,8 @@ export namespace Session {
         output: outputTokens,
         reasoning: reasoningTokens,
         cache: {
-          write: cacheWriteInputTokens,
-          read: cacheReadInputTokens,
+          write: cacheWrite,
+          read: cacheRead,
         },
       }
 
